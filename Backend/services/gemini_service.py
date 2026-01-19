@@ -1,28 +1,37 @@
 import os
 import re
 from typing import List, Dict, Any
-import google.generativeai as genai
+from Backend.agents.manager import WorkflowManager
 
-# --- GLOBAL DEĞİŞKENLER VE MODEL YÜKLEME ---
-
-# Uygulama genelinde kullanılacak Gemini modelini başlangıçta None olarak tanımlıyoruz.
-model = None
+# --- GLOBAL DEĞİŞKENLER ---
+workflow_manager = None
 
 def init_gemini(api_key: str):
     """
-    Verilen API anahtarıyla Gemini modelini yapılandırır ve başlatır.
-    Bu fonksiyon ana uygulama (main.py) tarafından sadece bir kez çağrılır.
+    Manager sınıfını başlatır. 
+    Önemli: API Key'i ortam değişkeni olarak ayarlar, böylece alt agentlar bunu kullanabilir.
     """
-    global model
+    global workflow_manager
     try:
+        # 1. API Anahtarının Güvenliğini Sağla
         if not api_key:
-            raise ValueError("API anahtarı bulunamadı veya boş.")
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-1.5-flash-latest')
-        print("Google Gemini API başarıyla yapılandırıldı.")
+            print("🛑 HATA: init_gemini çağrıldı ama api_key boş!")
+            return
+
+        # Tırnak temizliği (Her ihtimale karşı, olmasa da çalışır ama garanti olur)
+        clean_key = api_key.replace('"', '').replace("'", "").strip()
+        
+        # 2. Ortam Değişkenini Güncelle (Agentlar buradan okuyacak)
+        os.environ["GOOGLE_API_KEY"] = clean_key
+        
+        # 3. Yöneticiyi Başlat
+        print(f"🚀 Gemini Servisi Başlatılıyor... (Key: {clean_key[:5]}...)")
+        workflow_manager = WorkflowManager()
+        print("✅ Multi-Agent Sistemi Hazır.")
+        
     except Exception as e:
-        print(f"HATA: Google Gemini API yapılandırılamadı. Hata: {e}")
-        model = None
+        print(f"❌ HATA: Sistem başlatılamadı: {e}")
+        workflow_manager = None
 
 # --- YARDIMCI FONKSİYONLAR ---
 
@@ -95,83 +104,24 @@ def analyze_question_types(questions: List[Dict[str, Any]]) -> str:
     return "Üretilen sorular, hem bilgi hem de kavrama düzeyini ölçen dengeli bir dağılıma sahiptir."
 
 # --- ANA SERVİS FONKSİYONLARI ---
+# Artık iş mantığı (Business Logic) burada değil, Coordinator ve Agent'larda.
+# Service katmanı sadece bir köprü görevi görüyor.
 
-def generate_questions_from_gemini(text: str, num_questions: int, question_type: str, difficulty: str) -> Dict[str, Any]:
-    """Ana sınav üretme fonksiyonu. Gemini'ye istek gönderir ve sonuçları işler."""
-    if not model or not text or len(text.strip()) < 20:
-        return {"questions": [{"error": "Soru üretmek için yetersiz metin veya API hatası."}]}
+def generate_questions_from_gemini(text: str, num_questions: int, question_type: str, difficulty: str):
+    if not workflow_manager:
+        return {"questions": [{"error": "Sistem başlatılamadı (API Key sorunu)."}]}
     
-    prompt = f"""
-    Aşağıdaki metni analiz et ve bu metinden {num_questions} adet {difficulty} zorluk seviyesinde {question_type} soru oluştur.
-    Eğer soru tipi çoktan seçmeli ise 4 şık ve doğru cevabı belirt.
-    Metin: "{text}"
-    Çoktan seçmeli için örnek çıktı formatı:
-    **1. Soru:** Soru metni burada yer alacak?
-    A) Şık A
-    B) Şık B
-    C) Şık C
-    D) Şık D
-    **Doğru Cevap: B**
-    """
-    try:
-        response = model.generate_content(prompt)
-        recommendations = get_recommendations(text)
-        
-        if question_type == "çoktan seçmeli":
-            parsed_questions = parse_quiz_text(response.text)
-            feedback = analyze_question_types(parsed_questions)
-            return {"questions": parsed_questions, "recommendations": recommendations, "feedback": feedback}
-        else:
-            # Diğer soru tipleri için şimdilik ham metni ve tavsiyeleri döndür.
-            # Geri bildirim şimdilik sadece çoktan seçmeli için çalışıyor.
-            return {"questions": [{"raw_text": response.text}], "recommendations": recommendations, "feedback": None}
-    except Exception as e:
-        print(f"Gemini API isteği sırasında hata: {e}")
-        return {"questions": [{"error": f"Yapay zeka ile iletişim kurulurken bir hata oluştu: {e}"}]}
+    # Text boşsa hata döndür
+    if not text:
+        return {"questions": [{"error": "İşlenecek metin bulunamadı."}]}
+
+    return workflow_manager.process_quiz_request(text, num_questions, question_type, difficulty)
 
 def generate_summary_from_gemini(text: str) -> str:
-    """Metni Gemini API'ye gönderip özetini alır."""
-    if not model or not text or len(text.strip()) < 20:
-        return "Özet üretmek için yetersiz metin veya API hatası."
-    
-    prompt = f"""
-    Aşağıdaki metni analiz et ve ana fikirlerini içeren, yaklaşık 3-4 cümlelik kısa bir özet çıkar.
-    Metin: "{text}"
-    """
-    try:
-        response = model.generate_content(prompt)
-        return response.text
-    except Exception as e:
-        print(f"Gemini API isteği sırasında hata: {e}")
-        return f"Yapay zeka ile iletişim kurulurken bir hata oluştu: {e}"
+    if not workflow_manager:
+        return "Hata: Sistem henüz hazır değil."
+    return workflow_manager.process_summary_request(text)["summary"]
 
-def get_recommendations(text: str) -> List[Dict[str, str]]:
-    """Metinden anahtar kelimeler çıkarır ve arama linkleri oluşturur."""
-    if not model or not text or len(text.strip()) < 20:
-        return []
-    
-    prompt = f"""
-    Aşağıdaki metnin ana konusunu ve en önemli 3 anahtar kelimesini belirle. 
-    Cevabı sadece virgülle ayrılmış şekilde ver. Örnek: Biyoloji, Hücre Yapısı, Metabolizma
-    Metin: "{text}"
-    """
-    try:
-        response = model.generate_content(prompt)
-        keywords = [kw.strip() for kw in response.text.split(',') if kw.strip()]
-        
-        recommendations = []
-        for kw in keywords:
-            # URL'lerdeki özel karakter sorunlarını önlemek için metni encode et
-            encoded_kw = re.sub(r'\s+', '+', kw)
-            recommendations.append({
-                "title": f"'{kw}' için Google'da Ara",
-                "url": f"https://www.google.com/search?q={encoded_kw}"
-            })
-            recommendations.append({
-                "title": f"'{kw}' için YouTube'da Video Ara",
-                "url": f"https://www.youtube.com/results?search_query={encoded_kw}"
-            })
-        return recommendations
-    except Exception as e:
-        print(f"Tavsiye üretilirken hata: {e}")
-        return []
+def get_recommendations(text: str):
+    if not workflow_manager: return []
+    return workflow_manager.process_summary_request(text)["recommendations"]

@@ -1,44 +1,103 @@
 from fpdf import FPDF
-from typing import List, Dict, Any
+import os
 
-def create_quiz_pdf(quiz_data: List[Dict[str, Any]]) -> str:
-    """
-    Verilen sınav verisinden bir PDF dosyası oluşturur ve dosya yolunu döndürür.
-    """
-    pdf = FPDF()
+class QuizPDF(FPDF):
+    def header(self):
+        # Başlık Fontu
+        self.set_font('ArialData', 'B', 16)
+        self.cell(0, 10, 'PratikAi - Ozel Sinav', 0, 1, 'C')
+        self.ln(5)
+
+    def footer(self):
+        self.set_y(-15)
+        self.set_font('ArialData', 'I', 8)
+        self.cell(0, 10, f'Sayfa {self.page_no()}', 0, 0, 'C')
+
+def create_quiz_pdf(quiz_data, filename="PratikAi_Sinavi.pdf"):
+    pdf = QuizPDF()
+    
+    # --- FONT AYARLARI (Windows için Arial - Türkçe Destekli) ---
+    font_path = r'C:\Windows\Fonts\arial.ttf'
+    font_family = 'ArialData'
+    
+    if os.path.exists(font_path):
+        pdf.add_font('ArialData', '', font_path, uni=True)
+        pdf.add_font('ArialData', 'B', r'C:\Windows\Fonts\arialbd.ttf', uni=True)
+        pdf.add_font('ArialData', 'I', r'C:\Windows\Fonts\ariali.ttf', uni=True)
+    else:
+        pdf.set_font("Helvetica", size=11)
+        font_family = "Helvetica"
+
     pdf.add_page()
-    
-    # Türkçe karakterler için fontu ekliyoruz.
-    # Bu dosyanın ana 'backend' klasöründe olduğundan emin ol.
-    try:
-        pdf.add_font('DejaVu', '', 'DejaVuSans.ttf', uni=True)
-        pdf.set_font('DejaVu', '', 12)
-    except RuntimeError:
-        print("HATA: DejaVuSans.ttf font dosyası bulunamadı. Lütfen backend klasörüne ekleyin.")
-        pdf.set_font('Arial', '', 12) # Hata durumunda varsayılan font
-    
-    pdf.cell(0, 10, 'PratikAi Sınavı', ln=True, align='C')
-    pdf.ln(10)
+    pdf.set_auto_page_break(auto=True, margin=15)
 
-    for i, q in enumerate(quiz_data):
-        # Ham metin varsa (çoktan seçmeli değilse), onu yazdır
-        if q.get('raw_text'):
-            pdf.multi_cell(0, 8, f"{i+1}. {q.get('raw_text')}", new_x="LMARGIN", new_y="NEXT")
-            pdf.ln(10)
-            continue
+    # Veri kontrolü
+    if isinstance(quiz_data, list):
+        questions = quiz_data
+    else:
+        questions = quiz_data.get("questions", [])
+
+    # --- SORULARI GENİŞ, SEÇENEKLERİ HİZALI YAZDIRMA ---
+    for idx, item in enumerate(questions, 1):
+        # 1. SORU METNİ
+        # Soru bloğunda sayfanın en solundan başla
+        pdf.set_left_margin(10)
+        pdf.set_x(10)
+
+        q_text = item.get("question", "Soru metni yok")
         
-        # Çoktan seçmeli soru ve şıklarını yazdır
-        pdf.multi_cell(0, 8, f"{i+1}. {q.get('question', '')}", new_x="LMARGIN", new_y="NEXT")
-        pdf.ln(3)
-        options = q.get('options', {})
+        pdf.set_font(font_family, 'B', 12)
+        # Soruyu yazdır
+        pdf.multi_cell(190, 8, f"{idx}. {q_text}")
+        pdf.ln(1) # Soru ile şıklar arasında minik boşluk
+        
+        # 2. SEÇENEKLER (Bu kısım kaymayı önler)
+        options = item.get("options", {})
+        pdf.set_font(font_family, '', 11)
+        
+        # Seçenekler loop'u
         for key, value in options.items():
-            pdf.multi_cell(0, 8, f"  {key}) {value}", new_x="LMARGIN", new_y="NEXT")
+            # KRİTİK DÜZELTME: Her şıkkı yazdırmadan önce imleci 20 birim içeri zorla taşıyoruz.
+            pdf.set_x(20) 
+            
+            # Şık metnini hazırla
+            opt_text = f"{key}) {str(value).strip()}"
+            
+            # Şıkkı yazdır (Genişlik 170 çünkü 20 birim içerden başladık)
+            pdf.multi_cell(170, 7, opt_text)
+            
+            # Her şıktan sonra bir şey yapmaya gerek yok, multi_cell alt satıra geçer.
         
-        # Cevap Anahtarını ekle
-        pdf.ln(5)
-        pdf.multi_cell(0, 8, f"--> Doğru Cevap: {q.get('correct_answer', '')}", new_x="LMARGIN", new_y="NEXT")
-        pdf.ln(10)
+        pdf.ln(5) # Bir sonraki soruya geçmeden önce boşluk bırak
 
-    pdf_file_path = "temp_quiz.pdf"
-    pdf.output(pdf_file_path)
-    return pdf_file_path
+    # --- CEVAP ANAHTARI ---
+    pdf.add_page()
+    pdf.set_left_margin(10)
+    pdf.set_x(10)
+    
+    pdf.set_font(font_family, 'B', 14)
+    pdf.cell(0, 10, 'CEVAP ANAHTARI', 0, 1, 'C')
+    pdf.ln(5)
+    
+    pdf.set_font(font_family, '', 12)
+    col_width = 40
+    
+    # Cevapları tablo nizamında dizelim
+    for idx, item in enumerate(questions, 1):
+        answer = item.get("correct_answer", "-")
+        pdf.cell(col_width, 10, f"{idx}. {answer}", 1, 0, 'C')
+        
+        # Her 4 cevapta bir alt satıra geç
+        if idx % 4 == 0:
+            pdf.ln()
+
+    # Kaydetme işlemi
+    output_path = os.path.abspath(filename)
+    try:
+        pdf.output(output_path)
+    except OSError:
+        import random
+        output_path = os.path.abspath(f"PratikAi_Sinavi_{random.randint(1,1000)}.pdf")
+        pdf.output(output_path)
+        
+    return output_path

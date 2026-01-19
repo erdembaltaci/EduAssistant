@@ -32,7 +32,32 @@ export default function Home() {
 
   const saveHistory = (newResult) => {
     try {
-      const historyItem = { id: new Date().getTime(), type: newResult.summary ? 'Özet' : 'Sınav', topic: newResult.summary ? newResult.summary.substring(0, 40) + '...' : (newResult.questions && newResult.questions.length > 0) ? newResult.questions[0].question.substring(0, 40) + '...' : 'Oluşturulan İçerik', date: new Date().toLocaleString('tr-TR'), score: newResult.score };
+        // --- GÜVENLİ BAŞLIK OLUŞTURMA ---
+        let topicTitle = 'Oluşturulan İçerik';
+
+        if (newResult && newResult.summary && typeof newResult.summary === 'string') {
+            // Özet varsa
+            topicTitle = newResult.summary.substring(0, 40) + '...';
+        } else if (
+            newResult && 
+            newResult.questions && 
+            newResult.questions.length > 0 && 
+            newResult.questions[0].question && 
+            typeof newResult.questions[0].question === 'string'
+        ) {
+            // Soru varsa ve metinse
+            topicTitle = newResult.questions[0].question.substring(0, 40) + '...';
+        }
+        // --------------------------------
+
+      const historyItem = { 
+          id: new Date().getTime(), 
+          type: newResult.summary ? 'Özet' : 'Sınav', 
+          topic: topicTitle, // Yukarıda hesapladığımız güvenli başlık
+          date: new Date().toLocaleString('tr-TR'), 
+          score: newResult.score 
+      };
+
       const currentHistory = JSON.parse(localStorage.getItem('pratikAiHistory')) || [];
       const updatedHistory = [historyItem, ...currentHistory].slice(0, 5);
       setHistory(updatedHistory);
